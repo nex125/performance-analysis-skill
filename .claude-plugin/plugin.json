@@ -1,0 +1,23 @@
+{
+  "name": "marketing-analysis",
+  "displayName": "Marketing Analysis",
+  "description": "Builds the per-app HTML performance report (networks, campaigns, creatives, spend charts) from Adjust.",
+  "author": {
+    "name": "KichDev"
+  },
+  "keywords": [
+    "marketing",
+    "adjust",
+    "report",
+    "ua"
+  ],
+  "network": {
+    "hosts": [
+      "md-api.kichdev.com",
+      "automate.adjust.com",
+      "ss-api.mintegral.com",
+      "*.supabase.co",
+      "hook.eu2.make.com"
+    ]
+  }
+}

@@ -1,0 +1,38 @@
+# Kept locally, not part of the plugin
+AGENTS.md
+skills/skill-template/
+
+# Personal report settings and this computer's UATools approval
+marketing-analysis.config.json
+.marketing-analysis/
+
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# tooling
+node_modules/
+dist/
+build/
+.cache/
+
+# Local analysis output
+data/raw/
+data/processed/
+reports/
+
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/
+
+
+*.zip

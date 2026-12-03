@@ -1,0 +1,26 @@
+{
+  "urls": {
+    "uatools": "https://md-api.kichdev.com",
+    "adjust": "https://automate.adjust.com/reports-service/report",
+    "mintegral": "https://ss-api.mintegral.com/api"
+  },
+  "googleAdsAccounts": ["Poland2", "Ukraine2", "Kazah1", "USA6", "Poland3", "EAS_Centrum"],
+  "apps": [
+    { "name": "Mine 3", "aliases": [],  "appStoreId": "6747092191", "adjustToken": "jxzwpk7yeebk", "trialDays": 3, "targetCpa": 41, "googleAdsAccounts": ["Poland2"] },
+    { "name": "Avablox", "aliases": [], "appStoreId": "6754881740", "adjustToken": "oi4cg6zom8sg", "trialDays": 3, "targetCpa": 35, "googleAdsAccounts": ["Poland2"] },
+    { "name": "Carbox", "aliases": [],  "appStoreId": "6787137319", "adjustToken": "yosjpeeh5o1s", "trialDays": 3, "targetCpa": 35, "googleAdsAccounts": [] },
+    { "name": "Avablox Android", "aliases": [], "adjustToken": "xy13hkdhvwn4", "trialDays": null, "targetCpa": null, "googleAdsAccounts": [] },
+    { "name": "Mine1", "aliases": [],   "adjustToken": "26so7ukafrxc", "trialDays": null, "targetCpa": null, "googleAdsAccounts": ["Poland2"] },
+    { "name": "FBR2", "aliases": ["Fort2"],    "adjustToken": "i8muf5puoao0", "trialDays": null, "targetCpa": null, "googleAdsAccounts": ["Ukraine2"] },
+    { "name": "FBR3", "aliases": ["Fort3"],    "adjustToken": "wb59se5xm5ts", "trialDays": null, "targetCpa": null, "googleAdsAccounts": ["Ukraine2"] },
+    { "name": "Pryme", "aliases": [],   "adjustToken": "54ihr3chccg0", "trialDays": null, "targetCpa": null, "googleAdsAccounts": [] },
+    { "name": "Emotify", "aliases": [], "adjustToken": "wodyf11ryf40", "trialDays": null, "targetCpa": null, "googleAdsAccounts": [] },
+    { "name": "DTMP", "aliases": ["Don't touch"],    "adjustToken": "52odddw6do1s", "trialDays": null, "targetCpa": null, "googleAdsAccounts": [] }
+  ],
+  "networks": {
+    "Google Ads":          { "organicWeight": 70, "creativeDimensions": "campaign_network,adgroup_network",          "unitLabel": "Ad group" },
+    "Mintegral":           { "organicWeight": 10, "creativeDimensions": "campaign_network,creative",                 "unitLabel": "Creative" },
+    "Facebook":            { "organicWeight": 10, "creativeDimensions": "campaign_network,adgroup_network,creative", "unitLabel": "Ad set · creative" },
+    "TikTok for Business": { "organicWeight": 10, "creativeDimensions": "campaign_network,adgroup_network,creative", "unitLabel": "Ad group · creative" }
+  }
+}

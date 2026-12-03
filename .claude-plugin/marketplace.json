@@ -1,0 +1,7 @@
+{
+  "name": "kichdev-marketing",
+  "owner": { "name": "KichDev" },
+  "plugins": [
+    { "name": "marketing-analysis", "source": "./" }
+  ]
+}
