@@ -50,6 +50,7 @@ Apps, Adjust app tokens, trial length and target CPA (trial conversion) live in 
 - Mintegral and Google Ads rows show whether the creative is still live in that campaign. Compare the network's names to Creative Hub names, not to Adjust names. Read only.
 - Mintegral: `Removed` wins over `Campaign stopped`.
 - Google Ads: one request per account, only for the accounts listed for the app in `config.json`, so the hook is not run needlessly. The ad group's own state wins over the campaign's.
+- Google Ads changes: the change-log hook (`change_event`), same accounts, last 30 days only (Google's limit). Shown per campaign and day under its spend chart, dated in the account's time zone, amounts in the account's currency (not converted to dollars). Skip audience and bid-modifier changes, and settings created with a campaign or ad group. A failed hook adds a note, not an error.
 
 ## Remaining potential
 

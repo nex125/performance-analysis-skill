@@ -32,7 +32,7 @@ Mention any note the script prints when you hand over the report.
 
 ## Network
 
-The script needs internet access to UATools, Adjust, Creative Hub (Supabase), Mintegral and the Google Ads hook (Make). If it stops with "could not reach", tell the user to allow network access for code execution in Claude's settings, then run it again.
+The script needs internet access to UATools, Adjust, Creative Hub (Supabase), Mintegral and the Google Ads hooks (Make). If it stops with "could not reach", tell the user to allow network access for code execution in Claude's settings, then run it again.
 
 ## Credentials
 

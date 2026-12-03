@@ -32,6 +32,8 @@ MINTEGRAL_CREDENTIALS = ("MINTEGRAL_ACCESS_KEY", "MINTEGRAL_API_KEY")   # needed
 MINTEGRAL = "Mintegral"
 GOOGLE_ADS = "Google Ads"
 GOOGLE_ADS_CREDENTIALS = ("GOOGLE_ADS_HOOK_URL", "GOOGLE_ADS_HOOK_KEY")                     # needed when the report has Google Ads spend
+GOOGLE_ADS_CHANGELOG = "GOOGLE_ADS_CHANGELOG_HOOK_URL"   # optional: without it the report has no change list
+CHANGE_DAYS = 30                                         # Google keeps change events this many days
 APPROVAL_NEEDED = 3   # exit code: an approval link was printed; run again after approving
 
 # report field -> Adjust metric
@@ -338,8 +340,12 @@ def add_mintegral_status(api, block):
     return collections.Counter(row["status"] for row in block["rows"])
 
 
-def google_ads_rows(hook_url, key, account, date_from, date_to):
-    """Daily ad group rows of one Google Ads account from the Make webhook. One request per account."""
+class HookError(Exception):
+    pass
+
+
+def make_hook(hook_url, key, account, date_from, date_to, what):
+    """POST one account and period to a Make webhook; the JSON list it answers. One request per account."""
     request = urllib.request.Request(
         hook_url, data=json.dumps({"account": account, "startDate": date_from, "endDate": date_to}).encode(), method="POST",
         headers={"x-make-apikey": key, "Content-Type": "application/json", "Accept": "application/json",
@@ -348,14 +354,152 @@ def google_ads_rows(hook_url, key, account, date_from, date_to):
         with urllib.request.urlopen(request, timeout=170) as response:
             payload = json.loads(response.read() or b"[]")
     except urllib.error.HTTPError as e:
-        die(f"the Google Ads hook returned HTTP {e.code} for account {account}. Check GOOGLE_ADS_HOOK_KEY.")
+        raise HookError(f"the {what} returned HTTP {e.code} for account {account}. Check GOOGLE_ADS_HOOK_KEY.")
     except urllib.error.URLError as e:
-        die(f"could not reach the Google Ads hook: {e.reason}")
+        raise HookError(f"could not reach the {what}: {e.reason}")
     except ValueError:
-        die(f"the Google Ads hook returned something that is not JSON for account {account}.")
+        raise HookError(f"the {what} returned something that is not JSON for account {account}.")
     if not isinstance(payload, list):
-        die(f"the Google Ads hook returned no rows list for account {account}.")
+        raise HookError(f"the {what} returned no rows list for account {account}.")
     return payload
+
+
+def google_ads_rows(hook_url, key, account, date_from, date_to):
+    """Daily ad group rows of one Google Ads account from the Make webhook."""
+    try:
+        return make_hook(hook_url, key, account, date_from, date_to, "Google Ads hook")
+    except HookError as e:
+        die(str(e))
+
+
+# ---- Google Ads change history ------------------------------------------------------------
+# Change events from the change-log hook (Google Ads change_event, flattened by Make), turned into
+# short lines per campaign and day. Day = the date part of the change time, in the account's time zone.
+
+_VERB = {"ENABLED": "enabled", "PAUSED": "paused", "REMOVED": "removed"}
+_SETTING = {"selectiveOptimization.conversionActions": "conversion actions", "appCampaignSetting.biddingStrategyGoalType": "bidding goal",
+            "geoTargetTypeSetting": "location targeting", "networkSettings": "networks", "campaignBudget": "budget link",
+            "cpcBidMicros": "CPC bid", "cpmBidMicros": "CPM bid", "targetCpmMicros": "target CPM", "targetCpaMicros": "target CPA"}
+
+
+def _micros(v):
+    return None if v in (None, "") else float(v) / 1e6
+
+
+def _amount(v):
+    return f"{v:,.2f}".replace(".00", "")
+
+
+def _from_to(label, old, new, fmt):
+    if old is None and new is None:
+        return f"{label} changed"
+    if new is None:
+        return f"{label} {fmt(old)} removed"
+    if old is None:
+        return f"{label} set to {fmt(new)}"
+    return f"{label} {fmt(old)} → {fmt(new)}"
+
+
+def _setting_names(fields):
+    names = []
+    for f in fields:
+        name = _SETTING.get(f) or _SETTING.get(f.split(".")[0]) or re.sub(r"(?<!^)(?=[A-Z])", " ", f.split(".")[-1]).lower()
+        if name not in names:
+            names.append(name)
+    return ", ".join(names)
+
+
+def change_lines(events):
+    """Lines for one campaign and day: campaign changes in time order, then ad group changes grouped by kind.
+
+    Ad groups go by their current name. An ad group created that day shows only as created: its first rename
+    and enabling that day are part of setting it up.
+    """
+    lines, groups = [], collections.OrderedDict()
+    currency = next((e["customer_currencyCode"] for e in events if e.get("customer_currencyCode")), "")
+    money = lambda v: f"{_amount(v)} {currency}".strip()            # the account's currency, not the report's dollars
+    created = {e.get("changeEvent_adGroup") for e in events
+               if e.get("changeEvent_changeResourceType") == "AD_GROUP" and e.get("changeEvent_resourceChangeOperation") == "CREATE"}
+    def add_group(kind, name):
+        groups.setdefault(kind, [])
+        if name and name not in groups[kind]:
+            groups[kind].append(name)
+    for e in sorted(events, key=lambda e: e.get("changeEvent_changeDateTime") or ""):
+        kind, op = e.get("changeEvent_changeResourceType"), e.get("changeEvent_resourceChangeOperation")
+        fields = [f for f in (e.get("changeEvent_changedFields") or "").split(",") if f]
+        old = lambda p: e.get("changeEvent_oldResource_" + p)
+        new = lambda p: e.get("changeEvent_newResource_" + p)
+        group = e.get("adGroup_name") or new("adGroup_name")
+        new_group = e.get("changeEvent_adGroup") in created
+        if kind == "CAMPAIGN" and op == "CREATE":
+            if "Campaign created" not in lines:
+                lines.append("Campaign created")
+        elif kind == "CAMPAIGN":
+            rest = []
+            for f in fields:
+                if f == "status":
+                    lines.append(f"Campaign {_VERB.get(new('campaign_status'), (new('campaign_status') or 'status changed').lower())}")
+                elif f == "name":
+                    lines.append(f"Campaign renamed from {old('campaign_name')}" if old("campaign_name") else "Campaign renamed")
+                elif f == "targetCpa.targetCpaMicros":
+                    lines.append(_from_to("Target CPA", _micros(old("campaign_targetCpa_targetCpaMicros")),
+                                          _micros(new("campaign_targetCpa_targetCpaMicros")), money))
+                elif f == "targetRoas.targetRoas":
+                    pct = lambda v: f"{float(v) * 100:.0f}%"
+                    lines.append(_from_to("Target ROAS", old("campaign_targetRoas_targetRoas"), new("campaign_targetRoas_targetRoas"), pct))
+                else:
+                    rest.append(f)
+            if rest:
+                lines.append("Campaign settings changed: " + _setting_names(rest))
+        elif kind == "CAMPAIGN_BUDGET" and op == "UPDATE" and "amountMicros" in fields:
+            lines.append(_from_to("Daily budget", _micros(old("campaignBudget_amountMicros")), _micros(new("campaignBudget_amountMicros")), money))
+        elif kind == "AD_GROUP" and op == "CREATE":
+            add_group("Ad groups created", group)
+        elif kind == "AD_GROUP":
+            for f in fields:
+                if f == "status" and not (new_group and new("adGroup_status") == "ENABLED"):
+                    add_group(f"Ad groups {_VERB.get(new('adGroup_status'), 'changed status')}", group)
+                elif f == "name" and not new_group:
+                    add_group("Ad groups renamed", f"{old('adGroup_name')} → {new('adGroup_name') or group}" if old("adGroup_name") else group)
+            rest = [f for f in fields if f not in ("status", "name")]
+            if rest:
+                add_group(f"Ad group bids or settings changed ({_setting_names(rest)})", group)
+        elif kind == "AD_GROUP_AD" and op == "UPDATE" and "status" in fields:
+            add_group(f"Ads {_VERB.get(new('adGroupAd_status'), 'changed status')} in", group)
+        # skipped: ads, budgets and targeting created with a campaign or ad group; audience and bid-modifier changes
+    for kind, names in groups.items():
+        lines.append(f"{kind}: {', '.join(names)}" if names else kind)
+    return lines
+
+
+def google_ads_changes(hook_url, key, accounts, days, today):
+    """{campaign: {day: [lines]}}, the first day covered, and notes. Changes older than CHANGE_DAYS are not kept by Google."""
+    first = max(dt.date.fromisoformat(days[0]), today - dt.timedelta(days=CHANGE_DAYS - 1)).isoformat()
+    notes = []
+    if first > days[-1]:
+        return {}, None, [f"Google Ads change history covers only the last {CHANGE_DAYS} days, so this report has none"]
+    if first > days[0]:
+        notes.append(f"Google Ads changes are shown from {first}: Google keeps {CHANGE_DAYS} days")
+    events = collections.defaultdict(list)
+    for account in accounts:
+        try:
+            rows = make_hook(hook_url, key, account, first, days[-1], "Google Ads change-log hook")
+        except HookError as e:
+            notes.append(f"{e} The report has no Google Ads changes for this account.")
+            continue
+        for r in rows:
+            if not r.get("changeEvent_resourceName"):          # Make's placeholder row when nothing changed
+                continue
+            campaign = r.get("campaign_name") or r.get("changeEvent_newResource_campaign_name")
+            when = (r.get("changeEvent_changeDateTime") or "")[:10]
+            if campaign and first <= when <= days[-1]:
+                events[(campaign, when)].append(r)
+    changes = collections.defaultdict(dict)
+    for (campaign, when), evs in sorted(events.items()):
+        lines = change_lines(evs)
+        if lines:
+            changes[campaign][when] = lines
+    return dict(changes), first, notes
 
 
 _GADS_RANK = {"ENABLED": 0, "PAUSED": 1, "REMOVED": 2}
@@ -730,7 +874,11 @@ def dump(data):
             blocks = []
             for b in value:
                 rows = ",\n".join("      " + j(r) for r in b["rows"])
-                blocks.append('    { "network": %s, "unitLabel": %s, "rows": [\n%s\n    ]}' % (j(b["network"]), j(b["unitLabel"]), rows))
+                extra = ""
+                if "changes" in b:
+                    camps = ",\n".join("        %s: %s" % (j(c), j(d)) for c, d in b["changes"].items())
+                    extra = ', "changesFrom": %s, "changes": {\n%s\n    }' % (j(b["changesFrom"]), camps)
+                blocks.append('    { "network": %s, "unitLabel": %s%s, "rows": [\n%s\n    ]}' % (j(b["network"]), j(b["unitLabel"]), extra, rows))
             parts.append('  "creatives": [\n' + ",\n".join(blocks) + "\n  ]")
         elif key == "daily":
             parts.append('  "daily": [\n' + ",\n".join("    " + j(d) for d in value) + "\n  ]")
@@ -803,7 +951,7 @@ def main():
 
     load_env_file(Path(args.env_file))
     # the environment and .env win (development); anything still missing comes from UATools
-    if any(not os.environ.get(name) for name in REQUIRED_CREDENTIALS + MINTEGRAL_CREDENTIALS + GOOGLE_ADS_CREDENTIALS):
+    if any(not os.environ.get(name) for name in REQUIRED_CREDENTIALS + MINTEGRAL_CREDENTIALS + GOOGLE_ADS_CREDENTIALS + (GOOGLE_ADS_CHANGELOG,)):
         api = os.environ.get("UATOOLS_API_URL") or config["urls"].get("uatools")
         if api:
             for name, value in fetch_credentials(api).items():
@@ -838,7 +986,7 @@ def main():
             die(f"Mintegral returned HTTP {e.code}. Check MINTEGRAL_ACCESS_KEY and MINTEGRAL_API_KEY.")
         except urllib.error.URLError as e:
             die(f"could not reach Mintegral: {e.reason}")
-    google_counts = None
+    google_counts, change_count = None, None
     google_block = next((b for b in body["creatives"] if b["network"] == GOOGLE_ADS and b["rows"]), None)
     if google_block:
         missing = [name for name in GOOGLE_ADS_CREDENTIALS if not os.environ.get(name)]
@@ -859,6 +1007,16 @@ def main():
         for account in accounts:                                            # one request per account
             hook_rows += google_ads_rows(os.environ["GOOGLE_ADS_HOOK_URL"], os.environ["GOOGLE_ADS_HOOK_KEY"], account, days[0], days[-1])
         google_counts = add_google_ads_status(hook_rows, google_block)
+        if accounts and os.environ.get(GOOGLE_ADS_CHANGELOG):
+            changes, changes_from, change_notes = google_ads_changes(
+                os.environ[GOOGLE_ADS_CHANGELOG], os.environ["GOOGLE_ADS_HOOK_KEY"], accounts, days, today)
+            notes += change_notes
+            if changes_from:
+                google_block["changesFrom"] = changes_from
+                google_block["changes"] = {c: d for c, d in changes.items() if c in {r["campaign"] for r in google_block["rows"]}}
+                change_count = sum(len(lines) for d in google_block["changes"].values() for lines in d.values())
+        elif accounts:
+            notes.append(f"{GOOGLE_ADS_CHANGELOG} missing, so the report has no Google Ads changes. Add it in UATools under Debug > Plugin Credentials")
     data = {
         "app": app["name"],
         "targetCpa": app["targetCpa"],
@@ -899,6 +1057,8 @@ def main():
         print("  Mintegral status: " + ", ".join(f"{n} {s}" for s, n in mintegral_counts.most_common()))
     if google_counts:
         print(f"  Google Ads status ({', '.join(accounts) or 'no accounts'}): " + ", ".join(f"{n} {s}" for s, n in google_counts.most_common()))
+    if change_count is not None:
+        print(f"  Google Ads changes from {google_block['changesFrom']}: {change_count} lines in {len(google_block['changes'])} campaigns")
     for note in notes:
         print("  note: " + note)
     for w in warnings:

@@ -14,6 +14,7 @@
      creatives[].rows[].dailySpend: spend per day, aligned with the days in "daily".
      creatives[].rows[].status: set for networks whose API is checked (Mintegral, Google Ads): Live, Removed, Paused, N/A, ...
      creatives[].rows[].aliases: present when `unit` is a Creative Hub name; the raw Adjust names it stands for.
+     creatives[].changes: Google Ads only, when the change log was read: {campaign: {day: [lines]}}; changesFrom: first day it covers.
      daily: whole-app cohort days; feeds the summary only.
      remaining: computed per cohort day and summed by the script.
      ===================================================================== -->
@@ -112,8 +113,17 @@
   .pill.open { color: var(--open); background: var(--open-bg); }
   .pill.poor { color: var(--poor); background: var(--poor-bg); }
 
-  .chart-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 14px 0; font-weight: 600; font-size: 13px; }
-  .chart-head select { max-width: 100%; font: inherit; font-weight: 400; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; }
+  details.spend { margin: 0 0 8px; }
+  details.spend > summary { cursor: pointer; color: var(--accent); font-size: 13px; width: max-content; }
+  details.spend > summary:hover { text-decoration: underline; }
+  details.spend > .card { margin-top: 6px; }
+  .chart .chg { fill: var(--accent); font-weight: 600; cursor: pointer; }
+  .chart .chg.on { fill: var(--ink); }
+  .changes { margin: 0 14px 14px; padding: 10px 12px; border-radius: 7px; background: color-mix(in srgb, var(--line) 35%, transparent); font-size: 13px; }
+  .changes[hidden] { display: none; }
+  .changes b { display: block; margin-bottom: 4px; }
+  .changes ul { margin: 0; padding-left: 18px; }
+  .changes li { overflow-wrap: anywhere; }
   .chart { padding: 14px 14px 6px; }
   .chart svg { display: block; width: 100%; height: auto; }
   .chart text { fill: var(--muted); font-size: 11px; font-family: inherit; }
@@ -166,20 +176,6 @@
     <div id="creative-blocks"></div>
   </section>
 
-  <section id="charts">
-    <h2>Charts</h2>
-    <div class="card">
-      <div class="chart-head">
-        <span>Daily spend, top 5 by spend</span>
-        <select id="spend-campaign" aria-label="Campaign"></select>
-      </div>
-      <div class="chart-body">
-        <div class="chart" id="spend-chart"></div>
-        <div class="legend" id="spend-legend"></div>
-      </div>
-    </div>
-  </section>
-
 </main>
 <div id="tip" hidden></div>
 
@@ -230,7 +226,11 @@
     return [...m].map(([campaign, rows]) => ({ campaign, rows, spend: sum(rows, (r) => r.spend) })).sort((x, z) => z.spend - x.spend);
   });
   $('creative-blocks').innerHTML = D.creatives.map((b, i) => `<h3>${esc(b.network)}</h3>` + groups[i].map((g, j) =>
-    `<h4>${esc(g.campaign)}</h4><div class="card scroll"><table class="cr" id="cr-${i}-${j}"></table></div><button class="more" type="button" id="more-${i}-${j}" hidden></button>`).join('')).join('');
+    `<h4>${esc(g.campaign)}</h4>` +
+    `<details class="spend" data-ij="${i}-${j}"><summary>Daily spend${b.changes ? ' &amp; changes' : ''}</summary><div class="card">` +
+    `<div class="chart-body"><div class="chart" id="chart-${i}-${j}"></div><div class="legend" id="legend-${i}-${j}"></div></div>` +
+    `<div class="changes" id="changes-${i}-${j}" hidden></div></div></details>` +
+    `<div class="card scroll"><table class="cr" id="cr-${i}-${j}"></table></div><button class="more" type="button" id="more-${i}-${j}" hidden></button>`).join('')).join('');
   const st = { key: 'spend', asc: false };   // one sort order shared by all creative tables
   const TOP = 5, expanded = {};              // rows below the top 5 sit behind "Show more"
 
@@ -304,63 +304,72 @@
     }));
   }
 
-  // ---- charts: daily spend of a campaign's top 5 creatives --------------
-  const sel = $('spend-campaign');
-  sel.innerHTML = D.creatives.map((b, i) => `<optgroup label="${esc(b.network)}">` + groups[i].map((g, j) =>
-    `<option value="${i}-${j}">${esc(g.campaign)}</option>`).join('') + `</optgroup>`).join('');
-  function drawSpend() {
-    const [i, j] = sel.value.split('-').map(Number);
-    const top = groups[i][j].rows.slice().sort((a, c) => c.spend - a.spend).slice(0, 5);
+  // ---- per campaign: daily spend of its top 5 creatives, with Google Ads changes per day --------
+  function drawSpend(i, j) {
+    const b = D.creatives[i], g = groups[i][j];
+    const top = g.rows.slice().sort((a, c) => c.spend - a.spend).slice(0, 5);
     const days = D.daily.map((d) => d.day);
-    const W = 1100, H = 300, L = 52, R = 12, Tp = 20, B = 30;
+    const log = b.changes ? (b.changes[g.campaign] || {}) : null;
+    const W = 1100, H = log ? 324 : 300, L = 52, R = 12, Tp = 20, B = log ? 54 : 30;
     const peak = Math.max(1, ...days.map((d, k) => sum(top, (r) => r.dailySpend[k])));
     const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find((x) => peak / x <= 6) || 10000;
     const max = Math.ceil(peak / step) * step;
     const y = (v) => Tp + (H - Tp - B) * (1 - v / max);
     const slot = (W - L - R) / days.length, bw = Math.min(72, slot * 0.55);
     let svg = '';
-    for (let g = 0; g <= max; g += step) {
-      svg += `<line x1="${L}" x2="${W - R}" y1="${y(g)}" y2="${y(g)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(g) + 4}" text-anchor="end">$${g.toLocaleString('en-US')}</text>`;
+    for (let n = 0; n <= max; n += step) {
+      svg += `<line x1="${L}" x2="${W - R}" y1="${y(n)}" y2="${y(n)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(n) + 4}" text-anchor="end">$${n.toLocaleString('en-US')}</text>`;
     }
     days.forEach((d, k) => {
-      const x0 = L + slot * (k + 0.5) - bw / 2;
+      const x0 = L + slot * (k + 0.5) - bw / 2, cx = L + slot * (k + 0.5);
       let base = 0;                                    // stack from the biggest spender up
       top.forEach((r, n) => {
         const v = r.dailySpend[k];
         if (v > 0) svg += `<rect x="${x0}" y="${y(base + v)}" width="${bw}" height="${Math.max(0.5, y(base) - y(base + v) - 1)}" fill="var(--c${n + 1})" data-name="${esc(r.unit)}" data-info="${day(d)} · ${money(v)}" data-c="${n + 1}"/>`;
         base += v;
       });
-      if (base > 0) svg += `<text class="val" x="${x0 + bw / 2}" y="${y(base) - 5}" text-anchor="middle">$${Math.round(base).toLocaleString('en-US')}</text>`;
-      svg += `<text x="${L + slot * (k + 0.5)}" y="${H - 10}" text-anchor="middle">${day(d)}</text>`;
+      if (base > 0) svg += `<text class="val" x="${cx}" y="${y(base) - 5}" text-anchor="middle">$${Math.round(base).toLocaleString('en-US')}</text>`;
+      svg += `<text x="${cx}" y="${H - B + 20}" text-anchor="middle">${day(d)}</text>`;
+      if (log) {
+        const lines = log[d] || [];
+        svg += d < b.changesFrom ? `<text x="${cx}" y="${H - 8}" text-anchor="middle">n/a</text>`
+          : lines.length ? `<text class="chg" data-day="${d}" x="${cx}" y="${H - 8}" text-anchor="middle">▸ ${lines.length}</text>`
+          : `<text x="${cx}" y="${H - 8}" text-anchor="middle">—</text>`;
+      }
     });
-    $('spend-chart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily spend of the top 5 by spend in the selected campaign">${svg}</svg>`;
-    $('spend-legend').innerHTML = top.map((r, n) =>
+    if (log) svg += `<text x="${L - 8}" y="${H - 8}" text-anchor="end">changes</text>`;
+    const chart = $(`chart-${i}-${j}`), list = $(`changes-${i}-${j}`);
+    chart.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily spend of the top 5 by spend in ${esc(g.campaign)}">${svg}</svg>`;
+    $(`legend-${i}-${j}`).innerHTML = top.map((r, n) =>
       `<span><i style="background:var(--c${n + 1})"></i><b>${esc(r.unit)}</b><em>${money(r.spend)}</em></span>`).join('');
+    chart.onclick = (e) => {                           // one day's changes at a time; the same day again closes them
+      const t = e.target.closest('text.chg');
+      if (!t) return;
+      const open = !t.classList.contains('on');
+      chart.querySelectorAll('text.chg').forEach((x) => { x.classList.remove('on'); x.textContent = '▸ ' + log[x.dataset.day].length; });
+      list.hidden = !open;
+      if (!open) return;
+      t.classList.add('on');
+      t.textContent = '▾ ' + log[t.dataset.day].length;
+      list.innerHTML = `<b>${day(t.dataset.day)}</b><ul>${log[t.dataset.day].map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
+    };
   }
-  // instant tooltip that follows the pointer
-  const tip = $('tip'), chartEl = $('spend-chart');
-  chartEl.addEventListener('pointermove', (e) => {
-    const t = e.target.closest('rect[data-name]');
-    if (!t) { tip.hidden = true; return; }
-    tip.innerHTML = `<b>${esc(t.dataset.name)}</b><span>${esc(t.dataset.info)}</span>`;
-    tip.style.borderLeftColor = `var(--c${t.dataset.c})`;
-    tip.dataset.for = 'chart';
-    tip.hidden = false;
-    const w = tip.offsetWidth, h = tip.offsetHeight;
-    let x = e.clientX + 14, yy = e.clientY + 14;
-    if (x + w > innerWidth - 8) x = e.clientX - w - 14;
-    if (yy + h > innerHeight - 8) yy = e.clientY - h - 14;
-    tip.style.transform = `translate(${Math.max(8, x)}px, ${Math.max(8, yy)}px)`;
-  });
-  chartEl.addEventListener('pointerleave', () => { tip.hidden = true; });
-  // same tooltip for Creative Hub names: the raw Adjust names behind them
+  document.querySelectorAll('details.spend').forEach((el) => el.addEventListener('toggle', () => {
+    if (el.open && !el.dataset.drawn) { el.dataset.drawn = 1; drawSpend(...el.dataset.ij.split('-').map(Number)); }
+  }));
+  // instant tooltip that follows the pointer: chart bars, and the raw Adjust names behind Creative Hub names
+  const tip = $('tip');
   document.addEventListener('pointermove', (e) => {
-    const a = e.target.closest ? e.target.closest('.alias') : null;
-    if (!a) { if (tip.dataset.for === 'alias') { tip.hidden = true; tip.dataset.for = ''; } return; }
-    tip.innerHTML = `<span>Adjust name${JSON.parse(a.dataset.aliases).length === 1 ? '' : 's'}</span>` +
-      JSON.parse(a.dataset.aliases).map((n) => `<b style="display:block">${esc(n)}</b>`).join('');
-    tip.style.borderLeftColor = 'transparent';
-    tip.dataset.for = 'alias';
+    const t = e.target.closest ? e.target.closest('.chart rect[data-name], .alias') : null;
+    if (!t) { tip.hidden = true; return; }
+    if (t.classList.contains('alias')) {
+      const names = JSON.parse(t.dataset.aliases);
+      tip.innerHTML = `<span>Adjust name${names.length === 1 ? '' : 's'}</span>` + names.map((n) => `<b style="display:block">${esc(n)}</b>`).join('');
+      tip.style.borderLeftColor = 'transparent';
+    } else {
+      tip.innerHTML = `<b>${esc(t.dataset.name)}</b><span>${esc(t.dataset.info)}</span>`;
+      tip.style.borderLeftColor = `var(--c${t.dataset.c})`;
+    }
     tip.hidden = false;
     const w = tip.offsetWidth, h = tip.offsetHeight;
     let x = e.clientX + 14, yy = e.clientY + 14;
@@ -368,8 +377,6 @@
     if (yy + h > innerHeight - 8) yy = e.clientY - h - 14;
     tip.style.transform = `translate(${Math.max(8, x)}px, ${Math.max(8, yy)}px)`;
   });
-  sel.addEventListener('change', drawSpend);
-  drawSpend();
 
   // ---- target CPA control -----------------------------------------------
   const input = $('target'), reset = $('target-reset');
