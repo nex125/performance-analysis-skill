@@ -783,10 +783,8 @@ def main():
         if args.target_cpa != app["targetCpa"]:
             notes.append(f"{app['name']}: targetCpa {app['targetCpa']} -> {args.target_cpa:g} (--target-cpa)")
         app = dict(app, targetCpa=int(args.target_cpa) if args.target_cpa.is_integer() else args.target_cpa)
-    unset = [field for field in ("targetCpa", "trialDays") if app.get(field) is None]
-    if unset:
-        die(f"{app['name']} has no {' or '.join(unset)} in config.json yet. Set {'it' if len(unset) == 1 else 'them'} there"
-            + (" (or pass --target-cpa for this run)." if unset == ["targetCpa"] else "."))
+    if app.get("targetCpa") is None:
+        die(f"{app['name']} has no targetCpa in config.json yet. Set it there, or pass --target-cpa for this run.")
     default_days = args.days if args.days is not None else config["defaultDays"]
     if not 1 <= default_days <= 90:
         die("--days must be from 1 to 90")
@@ -864,7 +862,7 @@ def main():
     data = {
         "app": app["name"],
         "targetCpa": app["targetCpa"],
-        "trialDays": app["trialDays"],
+        "trialDays": app.get("trialDays"),
         "period": {"from": days[0], "to": days[-1]},
         # the w0 window of the last cohort day is complete only 7 days after it
         "immature": today < date_to + dt.timedelta(days=7),

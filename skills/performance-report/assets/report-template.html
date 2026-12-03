@@ -220,7 +220,7 @@
   // ---- static parts -----------------------------------------------------
   document.title = `${D.app} report, ${day(D.period.from)} – ${day(D.period.to)}`;
   $('title').textContent = D.app;
-  $('period').innerHTML = `<b>${day(D.period.from)} – ${day(D.period.to)} ${D.period.to.slice(0, 4)}</b> · UTC · ${D.trialDays}-day trial`;
+  $('period').innerHTML = `<b>${day(D.period.from)} – ${day(D.period.to)} ${D.period.to.slice(0, 4)}</b> · UTC${D.trialDays ? ` · ${D.trialDays}-day trial` : ''}`;
   $('notices').innerHTML =
     (D.immature ? `<div class="notice">The selected dates are immature.</div>` : '');
   // creatives: Network > Campaign > one table of creatives
